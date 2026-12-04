@@ -305,7 +305,7 @@ async function deleteEntry(id) {
 
 function publicPersonName(id){const p=friendProfiles.find(x=>x.id===id);return p?.display_name||(p?.username?"@"+p.username:"Palora writer")}
 async function syncEntryTags(entryId, textValue) {
-  const slugs = [...new Set([...String(textValue).matchAll(/#([\\p{L}\\p{N}_]{2,30})/gu)].map(match => match[1].toLowerCase()))].slice(0, 8);
+  const slugs = [...new Set([...String(textValue).matchAll(/#([\p{L}\p{N}_]{2,30})/gu)].map(match => match[1].toLowerCase()))].slice(0, 8);
   for (const slug of slugs) {
     let tag = tags.find(item => item.slug === slug);
     if (!tag) {
@@ -579,7 +579,7 @@ async function searchDiscover(event) {
   const result = app.querySelector("#discover-results");
   if (term.length < 2) { result.innerHTML = '<div class="notice">Enter at least two characters to search.</div>'; return; }
   result.innerHTML = '<div class="loading-line">Searching Palora…</div>';
-  const hashtag = term.startsWith("#") ? term.slice(1).replace(/[^\\p{L}\\p{N}_]/gu, "") : "";
+  const hashtag = term.startsWith("#") ? term.slice(1).replace(/[^\p{L}\p{N}_]/gu, "") : "";
   const publicPosts = entries.filter(item => item.space === "community" && item.published_at);
   let matchedPosts;
   if (hashtag) {
