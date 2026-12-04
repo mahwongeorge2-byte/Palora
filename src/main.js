@@ -12,6 +12,10 @@ let selectedChallengeId = null;
 let profile = null;
 let friendRequests = [];
 let friendProfiles = [];
+let postLikes = [];
+let postComments = [];
+let notifications = [];
+let viewedProfileId = null;
 
 const escapeHtml = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -103,16 +107,23 @@ async function ensureProfile(displayName = "") {
 
 async function loadWorkspace() {
   app.innerHTML = '<div class="boot-screen"><span class="brand-mark">P</span><p>Opening your writing space…</p></div>';
-  const [entryResult, challengeResult, xpResult, friendResult] = await Promise.all([
+  const [entryResult, challengeResult, xpResult, friendResult, likeResult, commentResult, notificationResult] = await Promise.all([
     supabase.from("entries").select("*").order("updated_at", { ascending: false }),
     supabase.from("challenges").select("*").eq("is_active", true).order("created_at", { ascending: false }),
     supabase.from("xp_events").select("points, reason, created_at").eq("user_id", currentUser.id).order("created_at", { ascending: false }),
-    supabase.from("friend_requests").select("*").order("created_at", { ascending: false })
+    supabase.from("friend_requests").select("*").order("created_at", { ascending: false }),
+    supabase.from("post_likes").select("*"),
+    supabase.from("post_comments").select("*").order("created_at", { ascending: true }),
+    supabase.from("notifications").select("*").order("created_at", { ascending: false }).limit(50)
   ]);
   if (entryResult.error) throw entryResult.error;
   if (challengeResult.error) throw challengeResult.error;
   if (xpResult.error) throw xpResult.error;
   if (friendResult.error) throw friendResult.error;
+  if (likeResult.error) throw likeResult.error;
+  if (commentResult.error) throw commentResult.error;
+  if (notificationResult.error) throw notificationResult.error;
+  postLikes=likeResult.data||[]; postComments=commentResult.data||[]; notifications=notificationResult.data||[];
   entries = entryResult.data || [];
   challenges = challengeResult.data || [];
   xpEvents = xpResult.data || [];
@@ -139,7 +150,8 @@ function renderWorkspace() {
           <div class="side-label">Your spaces</div>
           <nav class="nav-list" aria-label="Main navigation">
             <button class="nav-item ${activeView === "private" ? "active" : ""}" data-view="private">✦ &nbsp; Private space</button>
-            <button class="nav-item ${activeView === "community" ? "active" : ""}" data-view="community">◌ &nbsp; Community</button>
+            <button class="nav-item ${activeView === "community" ? "active" : ""}" data-view="community">⌂ &nbsp; For You</button>
+            <button class="nav-item ${activeView === "notifications" ? "active" : ""}" data-view="notifications">♧ &nbsp; Notifications</button>
             <button class="nav-item ${activeView === "challenges" ? "active" : ""}" data-view="challenges">✧ &nbsp; Challenges</button>
             <button class="nav-item ${activeView === "profile" ? "active" : ""}" data-view="profile">○ &nbsp; Creator profile</button>
             <button class="nav-item ${activeView === "friends" ? "active" : ""}" data-view="friends">♡ &nbsp; Find friends</button>
@@ -171,6 +183,8 @@ function renderActiveView() {
   const target = app.querySelector("#view-content");
   if (activeView === "private") renderPrivate(target);
   if (activeView === "community") renderCommunity(target);
+  if (activeView === "notifications") renderNotifications(target);
+  if (activeView === "public-profile") renderPublicProfile(target);
   if (activeView === "challenges") renderChallenges(target);
   if (activeView === "profile") renderProfile(target);
   if (activeView === "friends") renderFriends(target);
@@ -266,7 +280,54 @@ async function deleteEntry(id) {
   await loadWorkspace();
 }
 
-function renderCommunity(target) {
+
+function publicPersonName(id){const p=friendProfiles.find(x=>x.id===id);return p?.display_name||(p?.username?"@"+p.username:"Palora writer")}
+function renderCommunity(target){
+ const posts=entries.filter(e=>e.space==="community"&&e.published_at).sort((a,b)=>new Date(b.published_at)-new Date(a.published_at));
+ target.innerHTML=pageHeader("For you","A feed full of words.","Discover poems and creative writing from across Palora.")+
+ '<section class="panel composer-panel"><div class="composer-title">Share something you have written</div><form id="quick-post-form"><input id="quick-post-title" maxlength="120" placeholder="Title (optional)"/><textarea id="quick-post-body" maxlength="20000" placeholder="Let your words meet the world…" required></textarea><div class="composer-bottom"><select id="quick-post-type"><option value="poem">Poem</option><option value="letter">Letter</option></select><button class="btn btn-primary" type="submit">Publish post</button></div><div id="quick-post-message"></div></form></section>'+
+ '<div class="feed-label"><span>FOR YOU</span><span>'+posts.length+' public posts</span></div><section class="feed-list">'+(posts.length?posts.map(renderPostCard).join(""):'<div class="empty"><strong>Your feed is ready.</strong>When writers publish, their poems will appear here.</div>')+'</section>';
+ target.querySelector("#quick-post-form").addEventListener("submit",publishQuickPost);wirePostActions(target);
+}
+function renderPostCard(post){
+ const likes=postLikes.filter(x=>x.entry_id===post.id),comments=postComments.filter(x=>x.entry_id===post.id),liked=likes.some(x=>x.user_id===currentUser.id);
+ return '<article class="post-card"><div class="post-author"><button class="author-link" data-open-profile="'+post.author_id+'"><span class="avatar-dot">'+escapeHtml(publicPersonName(post.author_id).slice(0,1).toUpperCase())+'</span><span><strong>'+escapeHtml(publicPersonName(post.author_id))+'</strong><small>'+shortDate(post.published_at)+'</small></span></button><span class="post-type">'+escapeHtml(post.entry_type)+'</span></div><h3>'+escapeHtml(post.title||"Untitled")+'</h3><div class="post-body">'+escapeHtml(post.body.slice(0,1800))+'</div><div class="post-actions"><button class="post-action '+(liked?"liked":"")+'" data-like-post="'+post.id+'">'+(liked?"♥ Liked":"♡ Like")+' · '+likes.length+'</button><span>☷ '+comments.length+' comments</span></div><div class="comment-list">'+comments.map(x=>'<div class="comment-row"><strong>'+escapeHtml(publicPersonName(x.author_id))+'</strong><span>'+escapeHtml(x.body)+'</span></div>').join("")+'</div><form class="comment-form" data-comment-form="'+post.id+'"><input name="comment" maxlength="1200" placeholder="Write a thoughtful comment…" required/><button class="btn btn-secondary" type="submit">Comment</button></form></article>';
+}
+function wirePostActions(target){
+ target.querySelectorAll("[data-like-post]").forEach(b=>b.addEventListener("click",()=>togglePostLike(b.dataset.likePost)));
+ target.querySelectorAll("[data-comment-form]").forEach(f=>f.addEventListener("submit",e=>addPostComment(e,f.dataset.commentForm)));
+ target.querySelectorAll("[data-open-profile]").forEach(b=>b.addEventListener("click",()=>{viewedProfileId=b.dataset.openProfile;activeView="public-profile";renderWorkspace()}));
+}
+async function publishQuickPost(e){
+ e.preventDefault();const body=app.querySelector("#quick-post-body").value.trim();if(!body)return;
+ const b=e.currentTarget.querySelector("button[type=submit]");b.disabled=true;b.textContent="Publishing…";
+ const {error}=await supabase.from("entries").insert({author_id:currentUser.id,title:app.querySelector("#quick-post-title").value.trim(),body,entry_type:app.querySelector("#quick-post-type").value,space:"community",published_at:new Date().toISOString(),updated_at:new Date().toISOString()});
+ if(error){app.querySelector("#quick-post-message").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';b.disabled=false;b.textContent="Publish post";return}await loadWorkspace();
+}
+async function togglePostLike(id){
+ const old=postLikes.find(x=>x.entry_id===id&&x.user_id===currentUser.id);
+ const r=old?await supabase.from("post_likes").delete().eq("id",old.id):await supabase.from("post_likes").insert({entry_id:id,user_id:currentUser.id});
+ if(r.error){alert(r.error.message);return}await loadWorkspace();
+}
+async function addPostComment(e,id){
+ e.preventDefault();const body=new FormData(e.currentTarget).get("comment").toString().trim();if(!body)return;
+ const {error}=await supabase.from("post_comments").insert({entry_id:id,author_id:currentUser.id,body});
+ if(error){alert(error.message);return}await loadWorkspace();
+}
+function renderNotifications(target){
+ const unread=notifications.filter(x=>!x.read_at);
+ target.innerHTML=pageHeader("Your activity","Notifications","Likes, comments and friend activity.")+
+ '<div class="notification-tools">'+(unread.length?'<button class="btn btn-secondary" id="mark-all-read">Mark all as read</button>':'<span class="subtle">You are all caught up.</span>')+'</div><section class="notification-list">'+(notifications.length?notifications.map(n=>'<article class="notification-card '+(n.read_at?"":"unread")+'"><span class="notification-symbol">'+(n.kind==="like"?"♥":n.kind==="comment"?"☷":n.kind==="friend_request"?"＋":"♡")+'</span><div><strong>'+escapeHtml(publicPersonName(n.actor_id))+'</strong> '+escapeHtml(n.message)+'<small>'+shortDate(n.created_at)+'</small></div></article>').join(""):'<div class="empty"><strong>No notifications yet.</strong>Interactions will appear here.</div>')+'</section>';
+ target.querySelector("#mark-all-read")?.addEventListener("click",async()=>{const {error}=await supabase.from("notifications").update({read_at:new Date().toISOString()}).is("read_at",null);if(error){alert(error.message);return}await loadWorkspace()});
+}
+function renderPublicProfile(target){
+ const p=friendProfiles.find(x=>x.id===viewedProfileId),posts=entries.filter(x=>x.author_id===viewedProfileId&&x.space==="community"&&x.published_at);
+ if(!p){target.innerHTML=pageHeader("Creator","Profile unavailable","This profile could not be loaded.");return}
+ target.innerHTML=pageHeader("Creator profile",escapeHtml(p.display_name||"Palora writer"),escapeHtml(p.bio||"A writer in the Palora community."),'<button class="btn btn-secondary" id="back-to-feed">Back to For You</button>')+'<p class="profile-handle">'+(p.username?"@"+escapeHtml(p.username):"Palora creator")+'</p><div class="feed-label"><span>PUBLIC WRITING</span><span>'+posts.length+' posts</span></div><section class="feed-list">'+(posts.length?posts.map(renderPostCard).join(""):'<div class="empty">No public writing yet.</div>')+'</section>';
+ target.querySelector("#back-to-feed").addEventListener("click",()=>{activeView="community";renderWorkspace()});wirePostActions(target);
+}
+
+function renderCommunityLegacy(target) {
   const publicEntries = entries.filter((entry) => entry.space === "community" && entry.published_at);
   target.innerHTML = pageHeader("Community", "Words bring us together.", "Discover writing shared by the community. Read for meaning, not popularity.") +
     `<section class="entry-list">${publicEntries.length ? publicEntries.map((entry) => entryCard(entry, entry.author_id === currentUser.id)).join("") : '<div class="empty"><strong>The community is waiting.</strong>When writers choose to publish, their work will appear here.</div>'}</section>`;
