@@ -16,6 +16,7 @@ let postLikes = [];
 let postComments = [];
 let notifications = [];
 let follows = [], bookmarks = [], entryTags = [], tags = [], directMessages = [];
+let collections = [], collectionEntries = [], entryViews = [], userBlocks = [], feedPreferences = { poetry_types: ["poem","letter"], show_challenges: true, following_first: false };
 let selectedMessageUserId = null;
 let viewedProfileId = null;
 
@@ -109,7 +110,7 @@ async function ensureProfile(displayName = "") {
 
 async function loadWorkspace() {
   app.innerHTML = '<div class="boot-screen"><span class="brand-mark">P</span><p>Opening your writing space…</p></div>';
-  const [entryResult, challengeResult, xpResult, friendResult, likeResult, commentResult, notificationResult, followResult, bookmarkResult, tagResult, entryTagResult, messageResult] = await Promise.all([
+  const [entryResult, challengeResult, xpResult, friendResult, likeResult, commentResult, notificationResult, followResult, bookmarkResult, tagResult, entryTagResult, messageResult, collectionResult, collectionEntryResult, viewResult, blockResult, preferenceResult] = await Promise.all([
     supabase.from("entries").select("*").order("updated_at", { ascending: false }),
     supabase.from("challenges").select("*").eq("is_active", true).order("created_at", { ascending: false }),
     supabase.from("xp_events").select("points, reason, created_at").eq("user_id", currentUser.id).order("created_at", { ascending: false }),
@@ -121,7 +122,12 @@ async function loadWorkspace() {
     supabase.from("bookmarks").select("*").eq("user_id", currentUser.id),
     supabase.from("tags").select("*").order("slug"),
     supabase.from("entry_tags").select("*"),
-    supabase.from("direct_messages").select("*").or(`sender_id.eq.${currentUser.id},recipient_id.eq.${currentUser.id}`).order("created_at", { ascending: true })
+    supabase.from("direct_messages").select("*").or(`sender_id.eq.${currentUser.id},recipient_id.eq.${currentUser.id}`).order("created_at", { ascending: true }),
+    supabase.from("poem_collections").select("*").order("updated_at", { ascending: false }),
+    supabase.from("collection_entries").select("*").order("position", { ascending: true }),
+    supabase.from("entry_views").select("*"),
+    supabase.from("user_blocks").select("*"),
+    supabase.from("feed_preferences").select("*").eq("user_id", currentUser.id).maybeSingle()
   ]);
   if (entryResult.error) throw entryResult.error;
   if (challengeResult.error) throw challengeResult.error;
@@ -135,15 +141,22 @@ async function loadWorkspace() {
   if (tagResult.error) throw tagResult.error;
   if (entryTagResult.error) throw entryTagResult.error;
   if (messageResult.error) throw messageResult.error;
+  if (collectionResult.error) throw collectionResult.error;
+  if (collectionEntryResult.error) throw collectionEntryResult.error;
+  if (viewResult.error) throw viewResult.error;
+  if (blockResult.error) throw blockResult.error;
+  if (preferenceResult.error) throw preferenceResult.error;
+  collections=collectionResult.data||[]; collectionEntries=collectionEntryResult.data||[]; entryViews=viewResult.data||[]; userBlocks=blockResult.data||[];
+  feedPreferences=preferenceResult.data||{ poetry_types:["poem","letter"], show_challenges:true, following_first:false };
   postLikes=likeResult.data||[]; postComments=commentResult.data||[]; notifications=notificationResult.data||[];
   follows=followResult.data||[]; bookmarks=bookmarkResult.data||[]; tags=tagResult.data||[]; entryTags=entryTagResult.data||[]; directMessages=messageResult.data||[];
   entries = entryResult.data || [];
   challenges = challengeResult.data || [];
   xpEvents = xpResult.data || [];
   friendRequests = friendResult.data || [];
-  const relatedIds = [...new Set([...friendRequests.flatMap((item) => [item.requester_id, item.recipient_id]), ...follows.flatMap((item) => [item.follower_id, item.following_id]), ...entries.filter((item) => item.space === "community" && item.published_at).map((item) => item.author_id), ...postComments.map((item) => item.author_id), ...notifications.map((item) => item.actor_id).filter(Boolean), ...directMessages.flatMap((item) => [item.sender_id, item.recipient_id])].filter((id) => id && id !== currentUser.id))];
+  const relatedIds = [...new Set([...friendRequests.flatMap((item) => [item.requester_id, item.recipient_id]), ...follows.flatMap((item) => [item.follower_id, item.following_id]), ...entries.filter((item) => item.space === "community" && item.published_at).map((item) => item.author_id), ...postComments.map((item) => item.author_id), ...notifications.map((item) => item.actor_id).filter(Boolean), ...directMessages.flatMap((item) => [item.sender_id, item.recipient_id]), ...collections.map(item => item.owner_id)].filter((id) => id && id !== currentUser.id))];
   if (relatedIds.length) {
-    const { data: people, error: peopleError } = await supabase.from("profiles").select("id, username, display_name, bio").in("id", relatedIds);
+    const { data: people, error: peopleError } = await supabase.from("profiles").select("*").in("id", relatedIds);
     if (peopleError) throw peopleError;
     friendProfiles = people || [];
   } else friendProfiles = [];
@@ -172,6 +185,8 @@ function renderWorkspace() {
             <button class="nav-item ${activeView === "saved" ? "active" : ""}" data-view="saved">▣ &nbsp; Saved poems</button>
             <button class="nav-item ${activeView === "discover" ? "active" : ""}" data-view="discover">⌕ &nbsp; Discover</button>
             <button class="nav-item ${activeView === "messages" ? "active" : ""}" data-view="messages">✉ &nbsp; Messages</button>
+            <button class="nav-item ${activeView === "collections" ? "active" : ""}" data-view="collections">▤ &nbsp; Collections</button>
+            <button class="nav-item ${activeView === "feed-settings" ? "active" : ""}" data-view="feed-settings">⚙ &nbsp; Feed settings</button>
           </nav>
           <div class="sidebar-note">Your private writing is private by default. Nothing moves into the community unless you choose to publish it.</div>
         </aside>
@@ -209,6 +224,8 @@ function renderActiveView() {
   if (activeView === "saved") renderSaved(target);
   if (activeView === "discover") renderDiscover(target);
   if (activeView === "messages") renderMessages(target);
+  if (activeView === "collections") renderCollections(target);
+  if (activeView === "feed-settings") renderFeedSettings(target);
 }
 
 function entryCard(entry, own = false) {
@@ -327,7 +344,7 @@ async function syncEntryTags(entryId, textValue) {
   }
 }
 function renderCommunity(target){
- const posts=entries.filter(e=>e.space==="community"&&e.published_at).sort((a,b)=>new Date(b.published_at)-new Date(a.published_at));
+ const posts=personalizeFeed(entries.filter(e=>e.space==="community"&&e.published_at));
  target.innerHTML=pageHeader("For you","A feed full of words.","Discover poems and creative writing from across Palora.")+
  '<section class="panel composer-panel"><div class="composer-title">Share something you have written</div><form id="quick-post-form"><input id="quick-post-title" maxlength="120" placeholder="Title (optional)"/><textarea id="quick-post-body" maxlength="20000" placeholder="Let your words meet the world…" required></textarea><div class="composer-bottom"><select id="quick-post-type"><option value="poem">Poem</option><option value="letter">Letter</option></select><button class="btn btn-primary" type="submit">Publish post</button></div><div id="quick-post-message"></div></form></section>'+
  '<div class="feed-label"><span>FOR YOU</span><span>'+posts.length+' public posts</span></div><section class="feed-list">'+(posts.length?posts.map(renderPostCard).join(""):'<div class="empty"><strong>Your feed is ready.</strong>When writers publish, their poems will appear here.</div>')+'</section>';
@@ -335,15 +352,32 @@ function renderCommunity(target){
 }
 function renderPostCard(post){
  const likes=postLikes.filter(x=>x.entry_id===post.id),comments=postComments.filter(x=>x.entry_id===post.id),liked=likes.some(x=>x.user_id===currentUser.id);
+ const ownPost=post.author_id===currentUser.id;
  const saved=bookmarks.some(x=>x.entry_id===post.id);
  const postTags=entryTags.filter(x=>x.entry_id===post.id).map(x=>tags.find(t=>t.id===x.tag_id)?.slug).filter(Boolean);
- return '<article class="post-card"><div class="post-author"><button class="author-link" data-open-profile="'+post.author_id+'"><span class="avatar-dot">'+escapeHtml(publicPersonName(post.author_id).slice(0,1).toUpperCase())+'</span><span><strong>'+escapeHtml(publicPersonName(post.author_id))+'</strong><small>'+shortDate(post.published_at)+'</small></span></button><span class="post-type">'+escapeHtml(post.entry_type)+'</span></div><h3>'+escapeHtml(post.title||"Untitled")+'</h3><div class="post-body">'+escapeHtml(post.body.slice(0,1800))+'</div>'+(postTags.length?'<div class="post-tags">'+postTags.map(t=>'<span>#'+escapeHtml(t)+'</span>').join('')+'</div>':'')+'<div class="post-actions"><button class="post-action '+(liked?"liked":"")+'" data-like-post="'+post.id+'">'+(liked?"♥ Liked":"♡ Like")+' · '+likes.length+'</button><button class="post-action" data-bookmark-post="'+post.id+'">'+(saved?"▣ Saved":"▢ Save")+'</button><span>☷ '+comments.length+' comments</span></div><div class="comment-list">'+comments.map(x=>'<div class="comment-row"><strong>'+escapeHtml(publicPersonName(x.author_id))+'</strong><span>'+escapeHtml(x.body)+'</span></div>').join("")+'</div><form class="comment-form" data-comment-form="'+post.id+'"><input name="comment" maxlength="1200" placeholder="Write a thoughtful comment…" required/><button class="btn btn-secondary" type="submit">Comment</button></form></article>';
+ return '<article class="post-card" data-view-entry="'+post.id+'"><div class="post-author"><button class="author-link" data-open-profile="'+post.author_id+'"><span class="avatar-dot">'+escapeHtml(publicPersonName(post.author_id).slice(0,1).toUpperCase())+'</span><span><strong>'+escapeHtml(publicPersonName(post.author_id))+'</strong><small>'+shortDate(post.published_at)+'</small></span></button><span class="post-type">'+escapeHtml(post.entry_type)+'</span></div><h3>'+escapeHtml(post.title||"Untitled")+'</h3><div class="post-body">'+escapeHtml(post.body.slice(0,1800))+'</div>'+(postTags.length?'<div class="post-tags">'+postTags.map(t=>'<span>#'+escapeHtml(t)+'</span>').join('')+'</div>':'')+'<div class="post-actions"><button class="post-action '+(liked?"liked":"")+'" data-like-post="'+post.id+'">'+(liked?"♥ Liked":"♡ Like")+' · '+likes.length+'</button><button class="post-action" data-bookmark-post="'+post.id+'">'+(saved?"▣ Saved":"▢ Save")+'</button><span>☷ '+comments.length+' comments</span>'+(ownPost?'':'<button class="post-action" data-report-entry="'+post.id+'" data-report-user="'+post.author_id+'">Report</button><button class="post-action" data-block-user="'+post.author_id+'">Block writer</button>')+'</div><div class="comment-list">'+comments.map(x=>'<div class="comment-row"><strong>'+escapeHtml(publicPersonName(x.author_id))+'</strong><span>'+escapeHtml(x.body)+'</span></div>').join("")+'</div><form class="comment-form" data-comment-form="'+post.id+'"><input name="comment" maxlength="1200" placeholder="Write a thoughtful comment…" required/><button class="btn btn-secondary" type="submit">Comment</button></form></article>';
 }
 function wirePostActions(target){
  target.querySelectorAll("[data-like-post]").forEach(b=>b.addEventListener("click",()=>togglePostLike(b.dataset.likePost)));
  target.querySelectorAll("[data-bookmark-post]").forEach(b=>b.addEventListener("click",()=>toggleBookmark(b.dataset.bookmarkPost)));
  target.querySelectorAll("[data-comment-form]").forEach(f=>f.addEventListener("submit",e=>addPostComment(e,f.dataset.commentForm)));
  target.querySelectorAll("[data-open-profile]").forEach(b=>b.addEventListener("click",()=>{viewedProfileId=b.dataset.openProfile;activeView="public-profile";renderWorkspace()}));
+ target.querySelectorAll("[data-report-entry]").forEach(b=>b.addEventListener("click",()=>reportContent({entry_id:b.dataset.reportEntry,reported_user_id:b.dataset.reportUser})));
+ target.querySelectorAll("[data-block-user]").forEach(b=>b.addEventListener("click",()=>blockWriter(b.dataset.blockUser)));
+ target.querySelectorAll("[data-view-entry]").forEach(card=>{
+   const entryId=card.dataset.viewEntry;
+   if(entryViews.some(view=>view.entry_id===entryId&&view.viewer_id===currentUser.id))return;
+   if(typeof IntersectionObserver!=="undefined"){
+     const observer=new IntersectionObserver(async(items)=>{
+       if(items.some(item=>item.isIntersecting)){
+         observer.disconnect();
+         const {data,error}=await supabase.from("entry_views").insert({entry_id:entryId,viewer_id:currentUser.id}).select().single();
+         if(!error&&data)entryViews.push(data);
+       }
+     },{threshold:0.55});
+     observer.observe(card);
+   }
+ });
 }
 async function publishQuickPost(e){
  e.preventDefault();const body=app.querySelector("#quick-post-body").value.trim();if(!body)return;
@@ -376,11 +410,13 @@ function renderNotifications(target){
  target.querySelector("#mark-all-read")?.addEventListener("click",async()=>{const {error}=await supabase.from("notifications").update({read_at:new Date().toISOString()}).is("read_at",null);if(error){alert(error.message);return}await loadWorkspace()});
 }
 function renderPublicProfile(target){
- const p=friendProfiles.find(x=>x.id===viewedProfileId),posts=entries.filter(x=>x.author_id===viewedProfileId&&x.space==="community"&&x.published_at);
+ const p=friendProfiles.find(x=>x.id===viewedProfileId),posts=personalizeFeed(entries.filter(x=>x.author_id===viewedProfileId&&x.space==="community"&&x.published_at));
  if(!p){target.innerHTML=pageHeader("Creator","Profile unavailable","This profile could not be loaded.");return}
  const isFollowing = follows.some(item => item.follower_id === currentUser.id && item.following_id === viewedProfileId);
  const followerCount = follows.filter(item => item.following_id === viewedProfileId).length;
- target.innerHTML=pageHeader("Creator profile",escapeHtml(p.display_name||"Palora writer"),escapeHtml(p.bio||"A writer in the Palora community."),'<button class="btn btn-secondary" id="back-to-feed">Back to For You</button>')+'<p class="profile-handle">'+(p.username?"@"+escapeHtml(p.username):"Palora creator")+'</p><div class="creator-follow-row"><span>'+followerCount+' followers</span><button class="btn btn-primary" id="toggle-follow">'+(isFollowing?"Following · Unfollow":"Follow creator")+'</button></div><div class="feed-label"><span>PUBLIC WRITING</span><span>'+posts.length+' posts</span></div><section class="feed-list">'+(posts.length?posts.map(renderPostCard).join(""):'<div class="empty">No public writing yet.</div>')+'</section>';
+ const banner=p.banner_url?'<div class="creator-banner" style="background-image:url(\''+escapeHtml(p.banner_url)+'\')"></div>':'';
+ const avatar=p.avatar_url?'<img class="creator-avatar" src="'+escapeHtml(p.avatar_url)+'" alt="Profile picture"/>':'<span class="creator-avatar creator-avatar-fallback">'+escapeHtml((p.display_name||"P").slice(0,1).toUpperCase())+'</span>';
+ target.innerHTML=pageHeader("Creator profile",escapeHtml(p.display_name||"Palora writer"),escapeHtml(p.bio||"A writer in the Palora community."),'<button class="btn btn-secondary" id="back-to-feed">Back to For You</button>')+banner+'<div class="creator-identity">'+avatar+'<div><p class="profile-handle">'+(p.username?"@"+escapeHtml(p.username):"Palora creator")+'</p>'+(p.website?'<a href="'+escapeHtml(p.website)+'" target="_blank" rel="noopener noreferrer">Website ↗</a>':'')+'</div></div><div class="creator-follow-row"><span>'+followerCount+' followers</span><button class="btn btn-primary" id="toggle-follow">'+(isFollowing?"Following · Unfollow":"Follow creator")+'</button></div><div class="feed-label"><span>PUBLIC WRITING</span><span>'+posts.length+' posts</span></div><section class="feed-list">'+(posts.length?posts.map(renderPostCard).join(""):'<div class="empty">No public writing yet.</div>')+'</section>';
  target.querySelector("#back-to-feed").addEventListener("click",()=>{activeView="community";renderWorkspace()});
  target.querySelector("#toggle-follow").addEventListener("click",()=>toggleFollow(viewedProfileId));
  wirePostActions(target);
@@ -647,12 +683,91 @@ async function sendDirectMessage(event) {
   activeView = "messages"; renderWorkspace();
 }
 
+
+function personalizeFeed(posts) {
+  const blocked = new Set(userBlocks.map(item=>item.blocked_id));
+  const types = feedPreferences.poetry_types?.length ? feedPreferences.poetry_types : ["poem","letter"];
+  const following = new Set(follows.filter(item=>item.follower_id===currentUser.id).map(item=>item.following_id));
+  return posts.filter(item=>!blocked.has(item.author_id)&&types.includes(item.entry_type)&&(feedPreferences.show_challenges||item.space!=="challenge"))
+    .sort((a,b)=>{
+      if(feedPreferences.following_first){const af=following.has(a.author_id)?1:0,bf=following.has(b.author_id)?1:0;if(af!==bf)return bf-af;}
+      return new Date(b.published_at)-new Date(a.published_at);
+    });
+}
+async function reportContent({entry_id=null,reported_user_id=null}) {
+  const reason=prompt("Why are you reporting this? Enter harassment, spam, inappropriate, impersonation, or other.");
+  if(!reason)return;
+  const normalized=reason.trim().toLowerCase();
+  if(!["harassment","spam","inappropriate","impersonation","other"].includes(normalized)){alert("Choose one of the listed report reasons.");return;}
+  const details=prompt("Optional details (up to 1000 characters):")||"";
+  const {error}=await supabase.from("content_reports").insert({reporter_id:currentUser.id,entry_id,reported_user_id,reason:normalized,details:details.slice(0,1000)});
+  if(error){alert(error.message);return;}alert("Report submitted. Thank you for helping keep Palora respectful.");
+}
+async function blockWriter(personId) {
+  if(personId===currentUser.id)return;
+  if(!confirm("Block this writer? Their posts will be hidden from your feeds."))return;
+  const {error}=await supabase.from("user_blocks").insert({blocker_id:currentUser.id,blocked_id:personId});
+  if(error&&error.code!=="23505"){alert(error.message);return;}await loadWorkspace();
+}
+function renderCollections(target) {
+  const own=collections.filter(item=>item.owner_id===currentUser.id);
+  const published=entries.filter(item=>item.author_id===currentUser.id&&item.published_at&&item.space!=="private");
+  target.innerHTML=pageHeader("Your library","Poem collections.","Gather published poems into books, themes, or series.")+
+    '<section class="panel collection-create"><form id="collection-create-form"><div class="field"><label for="collection-title">Collection title</label><input id="collection-title" maxlength="80" placeholder="e.g. Letters to Tomorrow" required/></div><div class="field"><label for="collection-description">Description</label><textarea id="collection-description" maxlength="400" placeholder="What connects these pieces?"></textarea></div><label class="check-row"><input id="collection-public" type="checkbox" checked/> Make this collection public</label><button class="btn btn-primary" type="submit">Create collection</button></form></section>'+
+    (own.length?own.map(collection=>{
+      const items=collectionEntries.filter(link=>link.collection_id===collection.id).map(link=>entries.find(entry=>entry.id===link.entry_id)).filter(Boolean);
+      return '<article class="panel collection-card"><div class="collection-heading"><div><h2>'+escapeHtml(collection.title)+'</h2><p>'+escapeHtml(collection.description||"")+'</p><small>'+(collection.is_public?"Public collection":"Private collection")+' · '+items.length+' pieces</small></div><button class="btn btn-quiet" data-delete-collection="'+collection.id+'">Delete</button></div><form class="collection-add-form" data-collection-add="'+collection.id+'"><select name="entry_id" required><option value="">Choose one of your published pieces…</option>'+published.map(entry=>'<option value="'+entry.id+'">'+escapeHtml(entry.title||"Untitled")+'</option>').join("")+'</select><button class="btn btn-secondary" type="submit">Add poem</button></form><div class="collection-piece-list">'+(items.length?items.map(item=>'<div><strong>'+escapeHtml(item.title||"Untitled")+'</strong><span>'+escapeHtml(item.entry_type)+'</span></div>').join(""):'<p class="subtle">No poems added yet.</p>')+'</div></article>';
+    }).join(""):'<div class="empty">Your first collection can hold poems connected by a theme, story, or time in your life.</div>');
+  target.querySelector("#collection-create-form").addEventListener("submit",createCollection);
+  target.querySelectorAll("[data-collection-add]").forEach(form=>form.addEventListener("submit",addToCollection));
+  target.querySelectorAll("[data-delete-collection]").forEach(button=>button.addEventListener("click",()=>deleteCollection(button.dataset.deleteCollection)));
+}
+async function createCollection(event){
+ event.preventDefault();
+ const {error}=await supabase.from("poem_collections").insert({owner_id:currentUser.id,title:app.querySelector("#collection-title").value.trim(),description:app.querySelector("#collection-description").value.trim(),is_public:app.querySelector("#collection-public").checked});
+ if(error){alert(error.message);return;}await loadWorkspace();
+}
+async function addToCollection(event){
+ event.preventDefault();const form=event.currentTarget,entryId=new FormData(form).get("entry_id");
+ const {error}=await supabase.from("collection_entries").insert({collection_id:form.dataset.collectionAdd,entry_id:entryId});
+ if(error&&error.code!=="23505"){alert(error.message);return;}await loadWorkspace();
+}
+async function deleteCollection(id){
+ if(!confirm("Delete this collection? The poems themselves will not be deleted."))return;
+ const {error}=await supabase.from("poem_collections").delete().eq("id",id);
+ if(error){alert(error.message);return;}await loadWorkspace();
+}
+function renderFeedSettings(target){
+ const types=feedPreferences.poetry_types||["poem","letter"];
+ target.innerHTML=pageHeader("Your preferences","Shape your For You feed.","Choose the writing you want to discover. These settings only affect what you see.")+
+ '<section class="panel feed-preferences"><form id="feed-preferences-form"><h2>Writing types</h2><label class="check-row"><input type="checkbox" name="types" value="poem" '+(types.includes("poem")?"checked":"")+'/> Poems</label><label class="check-row"><input type="checkbox" name="types" value="letter" '+(types.includes("letter")?"checked":"")+'/> Letters</label><h2>Feed order</h2><label class="check-row"><input type="checkbox" name="following_first" '+(feedPreferences.following_first?"checked":"")+'/> Show writers I follow first</label><label class="check-row"><input type="checkbox" name="show_challenges" '+(feedPreferences.show_challenges?"checked":"")+'/> Include challenge entries</label><button class="btn btn-primary" type="submit">Save preferences</button><div id="feed-pref-message"></div></form></section>';
+ target.querySelector("#feed-preferences-form").addEventListener("submit",saveFeedPreferences);
+}
+async function saveFeedPreferences(event){
+ event.preventDefault();const form=event.currentTarget;
+ const poetry_types=[...form.querySelectorAll('input[name="types"]:checked')].map(input=>input.value);
+ const message=form.querySelector("#feed-pref-message");
+ if(!poetry_types.length){message.innerHTML='<div class="notice error">Choose at least one writing type.</div>';return;}
+ const payload={user_id:currentUser.id,poetry_types,following_first:form.elements.following_first.checked,show_challenges:form.elements.show_challenges.checked,updated_at:new Date().toISOString()};
+ const {data,error}=await supabase.from("feed_preferences").upsert(payload).select().single();
+ if(error){message.innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';return;}
+ feedPreferences=data;message.innerHTML='<div class="notice">Your feed preferences have been saved.</div>';
+}
+
 function renderProfile(target) {
   const totalXp = xpEvents.reduce((sum, event) => sum + event.points, 0);
+  const ownPosts = entries.filter(item => item.author_id===currentUser.id && item.space==="community" && item.published_at);
+  const ownPostIds = new Set(ownPosts.map(item=>item.id));
+  const views = entryViews.filter(item=>ownPostIds.has(item.entry_id)).length;
+  const likes = postLikes.filter(item=>ownPostIds.has(item.entry_id)).length;
+  const comments = postComments.filter(item=>ownPostIds.has(item.entry_id)).length;
   target.innerHTML = pageHeader("Creator profile", "Your creative journey.", "A profile built around your work, not your follower count.") + `
     <section class="panel profile-grid">
       <div class="stat-row">
         <div class="stat"><strong>${totalXp}</strong><span>Creator XP</span></div>
+        <div class="stat"><strong>${views}</strong><span>Unique views</span></div>
+        <div class="stat"><strong>${likes}</strong><span>Likes</span></div>
+        <div class="stat"><strong>${comments}</strong><span>Comments</span></div>
         <div class="stat"><strong>${entries.filter((entry) => entry.author_id === currentUser.id).length}</strong><span>Pieces saved</span></div>
         <div class="stat"><strong>${entries.filter((entry) => entry.author_id === currentUser.id && entry.published_at).length}</strong><span>Pieces shared</span></div>
         <div class="stat"><strong>${follows.filter(item => item.following_id === currentUser.id).length}</strong><span>Followers</span></div>
@@ -662,6 +777,10 @@ function renderProfile(target) {
         <div class="field"><label for="profile-name">Display name</label><input id="profile-name" maxlength="48" value="${escapeHtml(profile?.display_name || "")}" /></div>
         <div class="field"><label for="profile-username">Username</label><input id="profile-username" maxlength="24" minlength="3" pattern="[A-Za-z0-9_]+" value="${escapeHtml(profile?.username || "")}" placeholder="3–24 letters, numbers or underscores" /></div>
         <div class="field"><label for="profile-bio">A little about your writing</label><textarea id="profile-bio" maxlength="280" style="min-height:100px">${escapeHtml(profile?.bio || "")}</textarea></div>
+        <div class="field"><label for="profile-website">Website link</label><input id="profile-website" type="url" maxlength="240" value="${escapeHtml(profile?.website||"")}" placeholder="https://example.com"/></div>
+        <div class="field"><label for="profile-avatar">Profile picture (JPG, PNG or WebP · max 5 MB)</label><input id="profile-avatar" type="file" accept="image/jpeg,image/png,image/webp"/></div>
+        <div class="field"><label for="profile-banner">Profile banner (JPG, PNG or WebP · max 5 MB)</label><input id="profile-banner" type="file" accept="image/jpeg,image/png,image/webp"/></div>
+        <div class="profile-preview">${profile?.avatar_url?'<img src="'+escapeHtml(profile.avatar_url)+'" alt="Current profile picture"/>':'<span>No profile picture yet</span>'}</div>
         <button class="btn btn-primary" type="submit">Save profile</button>
         <div id="profile-message" aria-live="polite"></div>
       </form>
@@ -678,8 +797,21 @@ async function saveProfile(event) {
     display_name: app.querySelector("#profile-name").value.trim(),
     username,
     bio: app.querySelector("#profile-bio").value.trim(),
+    website: app.querySelector("#profile-website").value.trim() || null,
     updated_at: new Date().toISOString()
   };
+  if(payload.website){try{const url=new URL(payload.website);if(!["http:","https:"].includes(url.protocol))throw new Error();}catch{message.innerHTML='<div class="notice error">Enter a valid website URL beginning with https://</div>';return;}}
+  for (const [field, column] of [["profile-avatar","avatar_url"],["profile-banner","banner_url"]]) {
+    const file=app.querySelector("#"+field).files[0];
+    if(file){
+      if(file.size>5*1024*1024||!["image/jpeg","image/png","image/webp"].includes(file.type)){message.innerHTML='<div class="notice error">Choose a JPG, PNG or WebP image under 5 MB.</div>';return;}
+      const ext=file.type==="image/png"?"png":file.type==="image/webp"?"webp":"jpg";
+      const path=currentUser.id+"/"+column+"-"+Date.now()+"."+ext;
+      const upload=await supabase.storage.from("profile-media").upload(path,file,{upsert:true,contentType:file.type});
+      if(upload.error){message.innerHTML='<div class="notice error">'+escapeHtml(upload.error.message)+'</div>';return;}
+      payload[column]=supabase.storage.from("profile-media").getPublicUrl(path).data.publicUrl;
+    }
+  }
   const { data, error } = await supabase.from("profiles").upsert(payload).select().single();
   if (error) {
     message.innerHTML = `<div class="notice error">${escapeHtml(error.message)}</div>`;
