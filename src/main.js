@@ -187,7 +187,7 @@ function renderPrivate(target) {
           <option value="letter" ${editingEntry?.entry_type === "letter" ? "selected" : ""}>Letter</option>
           <option value="journal" ${editingEntry?.entry_type === "journal" ? "selected" : ""}>Journal</option>
         </select>
-        <select id="entry-destination" aria-label="Save destination"><option value="private">Keep private</option><option value="community">Publish to community</option>${selectedChallengeId ? '<option value="challenge">Submit to challenge</option>' : ""}</select>
+        <select id="entry-destination" aria-label="Save destination"><option value="private" ${editingEntry?.space === "private" ? "selected" : ""}>Keep private</option><option value="community" ${editingEntry?.space === "community" ? "selected" : ""}>Publish to community</option>${selectedChallengeId ? `<option value="challenge" ${editingEntry?.space === "challenge" ? "selected" : ""}>Submit to challenge</option>` : ""}</select>
         <button class="btn btn-primary" id="save-entry">${editingEntry ? "Save changes" : "Save entry"}</button>
       </div>
       <div class="editor-actions"><span class="private-hint">Private is always the default. Publishing is a deliberate choice.</span><button class="btn btn-quiet" id="clear-editor">Clear</button></div>
@@ -255,14 +255,18 @@ function renderCommunity(target) {
 }
 
 function renderChallenges(target) {
-  target.innerHTML = pageHeader("Challenge space", "Make something from a prompt.", "Creative prompts and challenges. Your entry stays private until you choose to submit it.") +
+  const ownSubmissions = entries.filter((entry) => entry.author_id === currentUser.id && entry.space === "challenge");
+  target.innerHTML = pageHeader("Challenge space", "Make something from a prompt.", "Creative prompts and writing challenges. Your entry stays private until you choose to submit it.") +
     `<section class="entry-list">${challenges.length ? challenges.map((challenge) => `
       <article class="challenge-card">
         <div class="eyebrow">Writing prompt</div><h3>${escapeHtml(challenge.title)}</h3>
         <p>${escapeHtml(challenge.description || challenge.prompt)}</p>
         <div class="notice">${escapeHtml(challenge.prompt)}</div>
         <button class="btn btn-secondary" data-challenge="${challenge.id}">Write for this challenge</button>
-      </article>`).join("") : '<div class="empty"><strong>No active challenges yet.</strong>New prompts will appear here when they are added.</div>'}</section>`;
+      </article>`).join("") : '<div class="empty"><strong>No active challenges yet.</strong>New prompts will appear here when they are added.</div>'}</section>
+    <div style="height:28px"></div>
+    <div class="eyebrow" style="margin-bottom:14px">Your challenge entries · ${ownSubmissions.length}</div>
+    <section class="entry-list">${ownSubmissions.length ? ownSubmissions.map((entry) => entryCard(entry, true)).join("") : '<div class="empty"><strong>No challenge entries yet.</strong>Your challenge writing will appear here.</div>'}</section>`;
   target.querySelectorAll("[data-challenge]").forEach((button) => button.addEventListener("click", () => {
     const challenge = challenges.find((item) => item.id === button.dataset.challenge);
     selectedChallengeId = challenge.id;
@@ -272,13 +276,19 @@ function renderChallenges(target) {
     const type = app.querySelector("#entry-type");
     const destination = app.querySelector("#entry-destination");
     type.value = "poem";
-    destination.innerHTML = '<option value="private">Keep private</option><option value="challenge">Submit to challenge</option>';
     destination.value = "private";
     const title = app.querySelector("#entry-title");
     title.value = challenge.title;
     app.querySelector("#entry-body").placeholder = challenge.prompt;
     app.querySelector("#editor-message").innerHTML = '<div class="notice">Challenge prompt: ' + escapeHtml(challenge.prompt) + ' · Keep your draft private until you are ready.</div>';
   }));
+  target.querySelectorAll("[data-edit]").forEach((button) => button.addEventListener("click", () => {
+    editingEntry = ownSubmissions.find((entry) => entry.id === button.dataset.edit);
+    selectedChallengeId = editingEntry?.challenge_id || null;
+    activeView = "private";
+    renderWorkspace();
+  }));
+  target.querySelectorAll("[data-delete]").forEach((button) => button.addEventListener("click", () => deleteEntry(button.dataset.delete)));
 }
 
 function renderProfile(target) {
