@@ -200,6 +200,7 @@ function renderPrivate(target) {
   target.querySelector("#clear-editor").addEventListener("click", () => { editingEntry = null; renderPrivate(target); });
   target.querySelectorAll("[data-edit]").forEach((button) => button.addEventListener("click", () => {
     editingEntry = entries.find((entry) => entry.id === button.dataset.edit);
+    selectedChallengeId = editingEntry?.challenge_id || null;
     renderPrivate(target);
     target.querySelector("#entry-title").focus();
   }));
@@ -222,7 +223,7 @@ async function saveEntry() {
     body,
     entry_type: entryType,
     space: destination,
-    challenge_id: destination === "challenge" ? selectedChallengeId : null,
+    challenge_id: destination === "community" ? null : selectedChallengeId,
     published_at: destination === "private" ? null : new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
