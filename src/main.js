@@ -344,7 +344,7 @@ async function syncEntryTags(entryId, textValue) {
   }
 }
 function renderCommunity(target){
- const posts=personalizeFeed(entries.filter(e=>e.space==="community"&&e.published_at));
+ const posts=personalizeFeed(entries.filter(e=>(e.space==="community"||e.space==="challenge")&&e.published_at));
  target.innerHTML=pageHeader("For you","A feed full of words.","Discover poems and creative writing from across Palora.")+
  '<section class="panel composer-panel"><div class="composer-title">Share something you have written</div><form id="quick-post-form"><input id="quick-post-title" maxlength="120" placeholder="Title (optional)"/><textarea id="quick-post-body" maxlength="20000" placeholder="Let your words meet the world…" required></textarea><div class="composer-bottom"><select id="quick-post-type"><option value="poem">Poem</option><option value="letter">Letter</option></select><button class="btn btn-primary" type="submit">Publish post</button></div><div id="quick-post-message"></div></form></section>'+
  '<div class="feed-label"><span>FOR YOU</span><span>'+posts.length+' public posts</span></div><section class="feed-list">'+(posts.length?posts.map(renderPostCard).join(""):'<div class="empty"><strong>Your feed is ready.</strong>When writers publish, their poems will appear here.</div>')+'</section>';
@@ -709,6 +709,10 @@ async function blockWriter(personId) {
   const {error}=await supabase.from("user_blocks").insert({blocker_id:currentUser.id,blocked_id:personId});
   if(error&&error.code!=="23505"){alert(error.message);return;}await loadWorkspace();
 }
+async function unblockWriter(id){
+ const {error}=await supabase.from("user_blocks").delete().eq("id",id);
+ if(error){alert(error.message);return;}await loadWorkspace();
+}
 function renderCollections(target) {
   const own=collections.filter(item=>item.owner_id===currentUser.id);
   const published=entries.filter(item=>item.author_id===currentUser.id&&item.published_at&&item.space!=="private");
@@ -742,6 +746,9 @@ function renderFeedSettings(target){
  target.innerHTML=pageHeader("Your preferences","Shape your For You feed.","Choose the writing you want to discover. These settings only affect what you see.")+
  '<section class="panel feed-preferences"><form id="feed-preferences-form"><h2>Writing types</h2><label class="check-row"><input type="checkbox" name="types" value="poem" '+(types.includes("poem")?"checked":"")+'/> Poems</label><label class="check-row"><input type="checkbox" name="types" value="letter" '+(types.includes("letter")?"checked":"")+'/> Letters</label><h2>Feed order</h2><label class="check-row"><input type="checkbox" name="following_first" '+(feedPreferences.following_first?"checked":"")+'/> Show writers I follow first</label><label class="check-row"><input type="checkbox" name="show_challenges" '+(feedPreferences.show_challenges?"checked":"")+'/> Include challenge entries</label><button class="btn btn-primary" type="submit">Save preferences</button><div id="feed-pref-message"></div></form></section>';
  target.querySelector("#feed-preferences-form").addEventListener("submit",saveFeedPreferences);
+ const blockedSection='<section class="panel blocked-writers"><h2>Blocked writers</h2>'+(userBlocks.length?userBlocks.map(item=>'<div class="blocked-row"><span>'+escapeHtml(publicPersonName(item.blocked_id))+'</span><button class="btn btn-quiet" data-unblock="'+item.id+'">Unblock</button></div>').join(""):'<p class="subtle">You have not blocked anyone.</p>')+'</section>';
+ target.insertAdjacentHTML("beforeend",blockedSection);
+ target.querySelectorAll("[data-unblock]").forEach(button=>button.addEventListener("click",()=>unblockWriter(button.dataset.unblock)));
 }
 async function saveFeedPreferences(event){
  event.preventDefault();const form=event.currentTarget;
@@ -761,6 +768,7 @@ function renderProfile(target) {
   const views = entryViews.filter(item=>ownPostIds.has(item.entry_id)).length;
   const likes = postLikes.filter(item=>ownPostIds.has(item.entry_id)).length;
   const comments = postComments.filter(item=>ownPostIds.has(item.entry_id)).length;
+  const followerGrowth = follows.filter(item=>item.following_id===currentUser.id && new Date(item.created_at).getTime()>=Date.now()-30*24*60*60*1000).length;
   target.innerHTML = pageHeader("Creator profile", "Your creative journey.", "A profile built around your work, not your follower count.") + `
     <section class="panel profile-grid">
       <div class="stat-row">
@@ -768,6 +776,7 @@ function renderProfile(target) {
         <div class="stat"><strong>${views}</strong><span>Unique views</span></div>
         <div class="stat"><strong>${likes}</strong><span>Likes</span></div>
         <div class="stat"><strong>${comments}</strong><span>Comments</span></div>
+        <div class="stat"><strong>${followerGrowth}</strong><span>New followers · 30 days</span></div>
         <div class="stat"><strong>${entries.filter((entry) => entry.author_id === currentUser.id).length}</strong><span>Pieces saved</span></div>
         <div class="stat"><strong>${entries.filter((entry) => entry.author_id === currentUser.id && entry.published_at).length}</strong><span>Pieces shared</span></div>
         <div class="stat"><strong>${follows.filter(item => item.following_id === currentUser.id).length}</strong><span>Followers</span></div>
