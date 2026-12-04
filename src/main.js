@@ -214,6 +214,10 @@ async function saveEntry() {
   const destination = app.querySelector("#entry-destination").value;
   const message = app.querySelector("#editor-message");
   if (!body) { message.innerHTML = '<div class="notice error">Add some words before saving.</div>'; return; }
+  if (entryType === "journal" && destination !== "private") {
+    message.innerHTML = '<div class="notice error">Journal entries must stay in your private space. Create a poem or letter if you want to publish.</div>';
+    return;
+  }
   const button = app.querySelector("#save-entry");
   button.disabled = true;
   button.textContent = "Saving…";
