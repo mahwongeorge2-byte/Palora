@@ -1,0 +1,355 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0";
+
+const app = document.querySelector("#app");
+let supabase;
+let currentUser = null;
+let activeView = "private";
+let entries = [];
+let challenges = [];
+let xpEvents = [];
+let editingEntry = null;
+let profile = null;
+
+const escapeHtml = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+}[char]));
+
+const shortDate = (value) => new Date(value).toLocaleDateString(undefined, {
+  month: "short", day: "numeric", year: "numeric"
+});
+
+function renderAuth(message = "", isError = false, signup = false) {
+  app.innerHTML = `
+    <main class="auth-shell">
+      <section class="auth-art">
+        <div class="wordmark"><span class="brand-mark">P</span> PALORA</div>
+        <div>
+          <div class="eyebrow">A home for words</div>
+          <h1>Your words deserve a place to <em>belong.</em></h1>
+          <p>Write privately, share when you're ready, and find a community that values the meaning behind the words.</p>
+        </div>
+        <div class="art-foot">Private by default · Creative by nature</div>
+      </section>
+      <section class="auth-panel">
+        <form class="auth-card" id="auth-form">
+          <div class="eyebrow">Your writing space</div>
+          <h2>${signup ? "Create your space" : "Welcome back"}</h2>
+          <p class="subtle">${signup ? "Start with a name and an email. Your private writing stays yours." : "Sign in to return to your words."}</p>
+          ${signup ? `<div class="field"><label for="display-name">Display name</label><input id="display-name" name="displayName" maxlength="48" placeholder="How should we address you?" required /></div>` : ""}
+          <div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required /></div>
+          <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="At least 8 characters" required /></div>
+          ${message ? `<div class="notice ${isError ? "error" : ""}">${escapeHtml(message)}</div>` : ""}
+          <button class="btn btn-primary btn-block" type="submit">${signup ? "Create account" : "Sign in"}</button>
+          <div class="auth-switch">${signup ? "Already have an account?" : "New to this space?"} <button type="button" id="auth-switch">${signup ? "Sign in" : "Create an account"}</button></div>
+        </form>
+      </section>
+    </main>`;
+  app.querySelector("#auth-switch").addEventListener("click", () => renderAuth("", false, !signup));
+  app.querySelector("#auth-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email")).trim();
+    const password = String(form.get("password"));
+    const displayName = String(form.get("displayName") || "").trim();
+    const button = event.currentTarget.querySelector("button[type=submit]");
+    button.disabled = true;
+    button.textContent = signup ? "Creating…" : "Signing in…";
+    try {
+      if (signup) {
+        const { data, error } = await supabase.auth.signUp({
+          email, password, options: { data: { display_name: displayName } }
+        });
+        if (error) throw error;
+        if (data.user && data.session) {
+          currentUser = data.user;
+          await ensureProfile(displayName);
+          await loadWorkspace();
+        } else {
+          renderAuth("Your account request was received. Check your email if confirmation is enabled, then sign in.", false, false);
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        currentUser = data.user;
+        await ensureProfile();
+        await loadWorkspace();
+      }
+    } catch (error) {
+      renderAuth(error.message || "We couldn't complete that request. Please try again.", true, signup);
+    }
+  });
+}
+
+async function ensureProfile(displayName = "") {
+  const { data, error } = await supabase.from("profiles").select("*").eq("id", currentUser.id).maybeSingle();
+  if (error) throw error;
+  if (data) {
+    profile = data;
+    return;
+  }
+  const newProfile = {
+    id: currentUser.id,
+    display_name: displayName || currentUser.user_metadata?.display_name || "",
+    username: null,
+    bio: ""
+  };
+  const { data: created, error: createError } = await supabase.from("profiles").insert(newProfile).select().single();
+  if (createError) throw createError;
+  profile = created;
+}
+
+async function loadWorkspace() {
+  app.innerHTML = '<div class="boot-screen"><span class="brand-mark">P</span><p>Opening your writing space…</p></div>';
+  const [entryResult, challengeResult, xpResult] = await Promise.all([
+    supabase.from("entries").select("*").order("updated_at", { ascending: false }),
+    supabase.from("challenges").select("*").eq("is_active", true).order("created_at", { ascending: false }),
+    supabase.from("xp_events").select("points, reason, created_at").eq("user_id", currentUser.id).order("created_at", { ascending: false })
+  ]);
+  if (entryResult.error) throw entryResult.error;
+  if (challengeResult.error) throw challengeResult.error;
+  if (xpResult.error) throw xpResult.error;
+  entries = entryResult.data || [];
+  challenges = challengeResult.data || [];
+  xpEvents = xpResult.data || [];
+  renderWorkspace();
+}
+
+function renderWorkspace() {
+  const displayName = profile?.display_name || currentUser.email?.split("@")[0] || "Writer";
+  app.innerHTML = `
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="wordmark"><span class="brand-mark">P</span> PALORA</div>
+        <div class="top-actions"><span class="user-chip">${escapeHtml(displayName)}</span><button class="btn btn-quiet" id="sign-out">Sign out</button></div>
+      </header>
+      <div class="layout">
+        <aside class="sidebar">
+          <div class="side-label">Your spaces</div>
+          <nav class="nav-list" aria-label="Main navigation">
+            <button class="nav-item ${activeView === "private" ? "active" : ""}" data-view="private">✦ &nbsp; Private space</button>
+            <button class="nav-item ${activeView === "community" ? "active" : ""}" data-view="community">◌ &nbsp; Community</button>
+            <button class="nav-item ${activeView === "challenges" ? "active" : ""}" data-view="challenges">✧ &nbsp; Challenges</button>
+            <button class="nav-item ${activeView === "profile" ? "active" : ""}" data-view="profile">○ &nbsp; Creator profile</button>
+          </nav>
+          <div class="sidebar-note">Your private writing is private by default. Nothing moves into the community unless you choose to publish it.</div>
+        </aside>
+        <main class="content" id="view-content"></main>
+      </div>
+    </div>`;
+  app.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
+    activeView = button.dataset.view;
+    editingEntry = null;
+    renderWorkspace();
+  }));
+  app.querySelector("#sign-out").addEventListener("click", async () => {
+    await supabase.auth.signOut();
+    currentUser = null;
+    entries = [];
+    renderAuth();
+  });
+  renderActiveView();
+}
+
+function pageHeader(kicker, title, description, action = "") {
+  return `<div class="page-head"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
+}
+
+function renderActiveView() {
+  const target = app.querySelector("#view-content");
+  if (activeView === "private") renderPrivate(target);
+  if (activeView === "community") renderCommunity(target);
+  if (activeView === "challenges") renderChallenges(target);
+  if (activeView === "profile") renderProfile(target);
+}
+
+function entryCard(entry, own = false) {
+  const excerpt = entry.body.length > 320 ? entry.body.slice(0, 320) + "…" : entry.body;
+  return `
+    <article class="entry-card">
+      <div class="entry-meta"><span>${escapeHtml(entry.entry_type)} · ${entry.space === "private" ? "Private" : "Published"}</span><span>${shortDate(entry.updated_at)}</span></div>
+      <h3>${escapeHtml(entry.title || "Untitled")}</h3>
+      <div class="entry-excerpt">${escapeHtml(excerpt)}</div>
+      ${own ? `<div class="entry-actions"><button class="btn btn-secondary" data-edit="${entry.id}">Edit</button><button class="btn btn-quiet" data-delete="${entry.id}">Delete</button></div>` : ""}
+    </article>`;
+}
+
+function renderPrivate(target) {
+  const ownEntries = entries.filter((entry) => entry.author_id === currentUser.id && entry.space === "private");
+  target.innerHTML = pageHeader("Private space", "A page of your own.", "Draft poems, letters, and journal entries. Only you can see them.") + `
+    <section class="panel editor-grid" id="editor-panel">
+      <div class="eyebrow">${editingEntry ? "Continue writing" : "New entry"}</div>
+      <input id="entry-title" maxlength="120" placeholder="Give this piece a title…" value="${escapeHtml(editingEntry?.title || "")}" />
+      <textarea id="entry-body" maxlength="20000" placeholder="Begin wherever you are…">${escapeHtml(editingEntry?.body || "")}</textarea>
+      <div class="editor-tools">
+        <select id="entry-type" aria-label="Entry type">
+          <option value="poem" ${editingEntry?.entry_type === "poem" ? "selected" : ""}>Poem</option>
+          <option value="letter" ${editingEntry?.entry_type === "letter" ? "selected" : ""}>Letter</option>
+          <option value="journal" ${editingEntry?.entry_type === "journal" ? "selected" : ""}>Journal</option>
+        </select>
+        <select id="entry-destination" aria-label="Save destination"><option value="private">Keep private</option><option value="community">Publish to community</option></select>
+        <button class="btn btn-primary" id="save-entry">${editingEntry ? "Save changes" : "Save entry"}</button>
+      </div>
+      <div class="editor-actions"><span class="private-hint">Private is always the default. Publishing is a deliberate choice.</span><button class="btn btn-quiet" id="clear-editor">Clear</button></div>
+      <div id="editor-message" aria-live="polite"></div>
+    </section>
+    <div style="height:28px"></div>
+    <div class="eyebrow" style="margin-bottom:14px">Your private library · ${ownEntries.length}</div>
+    <section class="entry-list">${ownEntries.length ? ownEntries.map((entry) => entryCard(entry, true)).join("") : '<div class="empty"><strong>Your page is still blank.</strong>Your first saved piece will live here, just for you.</div>'}</section>`;
+  target.querySelector("#save-entry").addEventListener("click", saveEntry);
+  target.querySelector("#clear-editor").addEventListener("click", () => { editingEntry = null; renderPrivate(target); });
+  target.querySelectorAll("[data-edit]").forEach((button) => button.addEventListener("click", () => {
+    editingEntry = entries.find((entry) => entry.id === button.dataset.edit);
+    renderPrivate(target);
+    target.querySelector("#entry-title").focus();
+  }));
+  target.querySelectorAll("[data-delete]").forEach((button) => button.addEventListener("click", () => deleteEntry(button.dataset.delete)));
+}
+
+async function saveEntry() {
+  const title = app.querySelector("#entry-title").value.trim();
+  const body = app.querySelector("#entry-body").value.trim();
+  const entryType = app.querySelector("#entry-type").value;
+  const destination = app.querySelector("#entry-destination").value;
+  const message = app.querySelector("#editor-message");
+  if (!body) { message.innerHTML = '<div class="notice error">Add some words before saving.</div>'; return; }
+  const button = app.querySelector("#save-entry");
+  button.disabled = true;
+  button.textContent = "Saving…";
+  const payload = {
+    author_id: currentUser.id,
+    title,
+    body,
+    entry_type: entryType,
+    space: destination,
+    challenge_id: null,
+    published_at: destination === "community" ? new Date().toISOString() : null,
+    updated_at: new Date().toISOString()
+  };
+  try {
+    const result = editingEntry
+      ? await supabase.from("entries").update(payload).eq("id", editingEntry.id).select().single()
+      : await supabase.from("entries").insert(payload).select().single();
+    if (result.error) throw result.error;
+    editingEntry = null;
+    await loadWorkspace();
+  } catch (error) {
+    message.innerHTML = `<div class="notice error">${escapeHtml(error.message)}</div>`;
+    button.disabled = false;
+    button.textContent = "Try again";
+  }
+}
+
+async function deleteEntry(id) {
+  if (!confirm("Delete this entry? This cannot be undone.")) return;
+  const { error } = await supabase.from("entries").delete().eq("id", id);
+  if (error) { alert(error.message); return; }
+  await loadWorkspace();
+}
+
+function renderCommunity(target) {
+  const publicEntries = entries.filter((entry) => entry.space === "community" && entry.published_at);
+  target.innerHTML = pageHeader("Community", "Words bring us together.", "Discover writing shared by the community. Read for meaning, not popularity.") +
+    `<section class="entry-list">${publicEntries.length ? publicEntries.map((entry) => entryCard(entry, entry.author_id === currentUser.id)).join("") : '<div class="empty"><strong>The community is waiting.</strong>When writers choose to publish, their work will appear here.</div>'}</section>`;
+}
+
+function renderChallenges(target) {
+  target.innerHTML = pageHeader("Challenge space", "Make something from a prompt.", "Creative prompts and challenges. Your entry stays private until you choose to submit it.") +
+    `<section class="entry-list">${challenges.length ? challenges.map((challenge) => `
+      <article class="challenge-card">
+        <div class="eyebrow">Writing prompt</div><h3>${escapeHtml(challenge.title)}</h3>
+        <p>${escapeHtml(challenge.description || challenge.prompt)}</p>
+        <div class="notice">${escapeHtml(challenge.prompt)}</div>
+        <button class="btn btn-secondary" data-challenge="${challenge.id}">Write for this challenge</button>
+      </article>`).join("") : '<div class="empty"><strong>No active challenges yet.</strong>New prompts will appear here when they are added.</div>'}</section>`;
+  target.querySelectorAll("[data-challenge]").forEach((button) => button.addEventListener("click", () => {
+    const challenge = challenges.find((item) => item.id === button.dataset.challenge);
+    activeView = "private";
+    editingEntry = null;
+    renderWorkspace();
+    const type = app.querySelector("#entry-type");
+    const destination = app.querySelector("#entry-destination");
+    type.value = "poem";
+    destination.innerHTML = '<option value="private">Keep private</option><option value="challenge">Submit to challenge</option>';
+    destination.value = "private";
+    const title = app.querySelector("#entry-title");
+    title.value = challenge.title;
+    app.querySelector("#entry-body").placeholder = challenge.prompt;
+    app.querySelector("#editor-message").innerHTML = '<div class="notice">Challenge prompt: ' + escapeHtml(challenge.prompt) + ' · Keep your draft private until you are ready.</div>';
+  }));
+}
+
+function renderProfile(target) {
+  const totalXp = xpEvents.reduce((sum, event) => sum + event.points, 0);
+  target.innerHTML = pageHeader("Creator profile", "Your creative journey.", "A profile built around your work, not your follower count.") + `
+    <section class="panel profile-grid">
+      <div class="stat-row">
+        <div class="stat"><strong>${totalXp}</strong><span>Creator XP</span></div>
+        <div class="stat"><strong>${entries.filter((entry) => entry.author_id === currentUser.id).length}</strong><span>Pieces saved</span></div>
+        <div class="stat"><strong>${entries.filter((entry) => entry.author_id === currentUser.id && entry.published_at).length}</strong><span>Pieces shared</span></div>
+      </div>
+      <form id="profile-form">
+        <div class="field"><label for="profile-name">Display name</label><input id="profile-name" maxlength="48" value="${escapeHtml(profile?.display_name || "")}" /></div>
+        <div class="field"><label for="profile-username">Username</label><input id="profile-username" maxlength="24" minlength="3" pattern="[A-Za-z0-9_]+" value="${escapeHtml(profile?.username || "")}" placeholder="3–24 letters, numbers or underscores" /></div>
+        <div class="field"><label for="profile-bio">A little about your writing</label><textarea id="profile-bio" maxlength="280" style="min-height:100px">${escapeHtml(profile?.bio || "")}</textarea></div>
+        <button class="btn btn-primary" type="submit">Save profile</button>
+        <div id="profile-message" aria-live="polite"></div>
+      </form>
+    </section>`;
+  target.querySelector("#profile-form").addEventListener("submit", saveProfile);
+}
+
+async function saveProfile(event) {
+  event.preventDefault();
+  const message = app.querySelector("#profile-message");
+  const username = app.querySelector("#profile-username").value.trim().toLowerCase() || null;
+  const payload = {
+    id: currentUser.id,
+    display_name: app.querySelector("#profile-name").value.trim(),
+    username,
+    bio: app.querySelector("#profile-bio").value.trim(),
+    updated_at: new Date().toISOString()
+  };
+  const { data, error } = await supabase.from("profiles").upsert(payload).select().single();
+  if (error) {
+    message.innerHTML = `<div class="notice error">${escapeHtml(error.message)}</div>`;
+    return;
+  }
+  profile = data;
+  message.innerHTML = '<div class="notice">Profile saved.</div>';
+}
+
+async function start() {
+  try {
+    const response = await fetch("/api/config", { cache: "no-store" });
+    const config = await response.json();
+    if (!response.ok || !config.configured) {
+      app.innerHTML = `
+        <main class="auth-shell"><section class="auth-art">
+          <div class="wordmark"><span class="brand-mark">P</span> PALORA</div>
+          <div><div class="eyebrow">A home for words</div><h1>Your words deserve a place to <em>belong.</em></h1><p>Write privately, share when you're ready, and find a community that values the meaning behind the words.</p></div>
+          <div class="art-foot">Private by default · Creative by nature</div>
+        </section><section class="auth-panel"><div class="auth-card"><div class="eyebrow">Almost ready</div><h2>One connection remains.</h2><p class="subtle">The app is in place. Add the Supabase project URL and publishable key to the Vercel environment variables to activate accounts and private writing.</p><div class="notice">Required: SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY. Never add a service-role or secret key to the browser.</div></div></section></main>`;
+      return;
+    }
+    supabase = createClient(config.url, config.publishableKey);
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user) {
+      currentUser = session.user;
+      await ensureProfile();
+      await loadWorkspace();
+    } else {
+      renderAuth();
+    }
+    supabase.auth.onAuthStateChange(async (_event, sessionUpdate) => {
+      if (sessionUpdate?.user && sessionUpdate.user.id !== currentUser?.id) {
+        currentUser = sessionUpdate.user;
+        try { await ensureProfile(); await loadWorkspace(); }
+        catch (error) { renderAuth(error.message, true); }
+      }
+    });
+  } catch (error) {
+    app.innerHTML = `<main class="auth-panel"><div class="auth-card"><div class="eyebrow">Connection issue</div><h2>We couldn't open the writing space.</h2><p class="subtle">${escapeHtml(error.message || "Please refresh and try again.")}</p></div></main>`;
+  }
+}
+
+start();
