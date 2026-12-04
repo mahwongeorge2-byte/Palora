@@ -417,6 +417,14 @@ function renderPublicProfile(target){
  const banner=p.banner_url?'<div class="creator-banner" style="background-image:url(\''+escapeHtml(p.banner_url)+'\')"></div>':'';
  const avatar=p.avatar_url?'<img class="creator-avatar" src="'+escapeHtml(p.avatar_url)+'" alt="Profile picture"/>':'<span class="creator-avatar creator-avatar-fallback">'+escapeHtml((p.display_name||"P").slice(0,1).toUpperCase())+'</span>';
  target.innerHTML=pageHeader("Creator profile",escapeHtml(p.display_name||"Palora writer"),escapeHtml(p.bio||"A writer in the Palora community."),'<button class="btn btn-secondary" id="back-to-feed">Back to For You</button>')+banner+'<div class="creator-identity">'+avatar+'<div><p class="profile-handle">'+(p.username?"@"+escapeHtml(p.username):"Palora creator")+'</p>'+(p.website?'<a href="'+escapeHtml(p.website)+'" target="_blank" rel="noopener noreferrer">Website ↗</a>':'')+'</div></div><div class="creator-follow-row"><span>'+followerCount+' followers</span><button class="btn btn-primary" id="toggle-follow">'+(isFollowing?"Following · Unfollow":"Follow creator")+'</button></div><div class="feed-label"><span>PUBLIC WRITING</span><span>'+posts.length+' posts</span></div><section class="feed-list">'+(posts.length?posts.map(renderPostCard).join(""):'<div class="empty">No public writing yet.</div>')+'</section>';
+ const profileCollections=collections.filter(item=>item.owner_id===viewedProfileId&&item.is_public);
+ if(profileCollections.length){
+   const html='<section class="creator-collections"><h2>Collections</h2>'+profileCollections.map(collection=>{
+     const pieces=collectionEntries.filter(link=>link.collection_id===collection.id).map(link=>entries.find(entry=>entry.id===link.entry_id)).filter(Boolean);
+     return '<article class="collection-card"><strong>'+escapeHtml(collection.title)+'</strong><p>'+escapeHtml(collection.description||"")+'</p><small>'+pieces.length+' pieces</small><div class="collection-piece-list">'+pieces.map(piece=>'<div>'+escapeHtml(piece.title||"Untitled")+'</div>').join("")+'</div></article>';
+   }).join("")+'</section>';
+   target.querySelector(".feed-list")?.insertAdjacentHTML("beforebegin",html);
+ }
  target.querySelector("#back-to-feed").addEventListener("click",()=>{activeView="community";renderWorkspace()});
  target.querySelector("#toggle-follow").addEventListener("click",()=>toggleFollow(viewedProfileId));
  wirePostActions(target);
