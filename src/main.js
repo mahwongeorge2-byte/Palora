@@ -8,6 +8,7 @@ let entries = [];
 let challenges = [];
 let xpEvents = [];
 let editingEntry = null;
+let selectedChallengeId = null;
 let profile = null;
 
 const escapeHtml = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -186,7 +187,7 @@ function renderPrivate(target) {
           <option value="letter" ${editingEntry?.entry_type === "letter" ? "selected" : ""}>Letter</option>
           <option value="journal" ${editingEntry?.entry_type === "journal" ? "selected" : ""}>Journal</option>
         </select>
-        <select id="entry-destination" aria-label="Save destination"><option value="private">Keep private</option><option value="community">Publish to community</option></select>
+        <select id="entry-destination" aria-label="Save destination"><option value="private">Keep private</option><option value="community">Publish to community</option>${selectedChallengeId ? '<option value="challenge">Submit to challenge</option>' : ""}</select>
         <button class="btn btn-primary" id="save-entry">${editingEntry ? "Save changes" : "Save entry"}</button>
       </div>
       <div class="editor-actions"><span class="private-hint">Private is always the default. Publishing is a deliberate choice.</span><button class="btn btn-quiet" id="clear-editor">Clear</button></div>
@@ -221,8 +222,8 @@ async function saveEntry() {
     body,
     entry_type: entryType,
     space: destination,
-    challenge_id: null,
-    published_at: destination === "community" ? new Date().toISOString() : null,
+    challenge_id: destination === "challenge" ? selectedChallengeId : null,
+    published_at: destination === "private" ? null : new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
   try {
@@ -231,6 +232,7 @@ async function saveEntry() {
       : await supabase.from("entries").insert(payload).select().single();
     if (result.error) throw result.error;
     editingEntry = null;
+    selectedChallengeId = null;
     await loadWorkspace();
   } catch (error) {
     message.innerHTML = `<div class="notice error">${escapeHtml(error.message)}</div>`;
@@ -263,6 +265,7 @@ function renderChallenges(target) {
       </article>`).join("") : '<div class="empty"><strong>No active challenges yet.</strong>New prompts will appear here when they are added.</div>'}</section>`;
   target.querySelectorAll("[data-challenge]").forEach((button) => button.addEventListener("click", () => {
     const challenge = challenges.find((item) => item.id === button.dataset.challenge);
+    selectedChallengeId = challenge.id;
     activeView = "private";
     editingEntry = null;
     renderWorkspace();
