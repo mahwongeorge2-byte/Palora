@@ -588,7 +588,7 @@ async function toggleFollow(personId) {
 }
 function renderFollowing(target) {
   const ids = new Set(follows.filter(item => item.follower_id === currentUser.id).map(item => item.following_id));
-  const posts = entries.filter(item => item.space === "community" && item.published_at && ids.has(item.author_id)).sort((a,b) => new Date(b.published_at)-new Date(a.published_at));
+  const posts = personalizeFeed(entries.filter(item => item.space === "community" && item.published_at && ids.has(item.author_id)));
   target.innerHTML = pageHeader("Your following", "Writers you follow.", "A feed of public writing from creators you chose to follow.") + '<section class="feed-list">' + (posts.length ? posts.map(renderPostCard).join("") : '<div class="empty"><strong>Your following feed is quiet.</strong>Visit a creator profile and follow writers whose work you enjoy.</div>') + '</section>';
   wirePostActions(target);
 }
@@ -600,7 +600,7 @@ function renderSaved(target) {
 }
 function renderDiscover(target) {
   const recent = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const publicPosts = entries.filter(item => item.space === "community" && item.published_at);
+  const publicPosts = personalizeFeed(entries.filter(item => item.space === "community" && item.published_at));
   const trending = publicPosts.map(post => {
     const likes = postLikes.filter(item => item.entry_id === post.id && new Date(item.created_at).getTime() >= recent).length;
     const comments = postComments.filter(item => item.entry_id === post.id && new Date(item.created_at).getTime() >= recent).length;
@@ -642,6 +642,7 @@ async function searchDiscover(event) {
     if (!error) people = data || [];
   }
   const profileCards = people.map(person => '<article class="person-card"><div class="person-info"><strong>' + escapeHtml(personName(person)) + '</strong><span>' + (person.username ? "@" + escapeHtml(person.username) : "Palora writer") + '</span><p>' + escapeHtml(person.bio || "") + '</p></div><button class="btn btn-secondary" data-discover-profile="' + person.id + '">View profile</button></article>').join("");
+  matchedPosts = personalizeFeed(matchedPosts);
   result.innerHTML = '<div class="section-heading"><h2>Poems (' + matchedPosts.length + ')</h2><h2>Writers (' + people.length + ')</h2></div>' +
     (matchedPosts.length ? '<div class="feed-list">' + matchedPosts.slice(0, 12).map(renderPostCard).join("") + '</div>' : '<div class="empty compact-empty">No matching public poems found.</div>') +
     (profileCards ? '<div class="friend-results">' + profileCards + '</div>' : '');
