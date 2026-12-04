@@ -107,3 +107,23 @@ textarea { min-height: 180px; resize: vertical; line-height: 1.8; }
   .editor-tools { grid-template-columns: 1fr; }
   .page-head { align-items: start; flex-direction: column; }
 }
+
+/* Friend discovery */
+.friend-search-panel { margin-bottom: 24px; }
+.friend-search { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
+.friend-results { display: grid; gap: 10px; margin-top: 16px; }
+.friend-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; }
+.friend-section { display: grid; align-content: start; gap: 10px; }
+.section-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.section-heading h2 { margin: 0; font: 500 22px "Playfair Display",serif; }
+.count-pill { min-width: 24px; padding: 3px 8px; border-radius: 20px; background: var(--panel-2); color: var(--accent); text-align: center; font-size: 11px; }
+.person-card { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 15px 16px; border: 1px solid var(--line); background: var(--panel); border-radius: 11px; }
+.person-info { min-width: 0; display: grid; gap: 4px; }
+.person-info strong { font-size: 14px; }
+.person-info span, .person-info p { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.person-info p { margin-top: 4px; font-size: 12px; line-height: 1.5; }
+.person-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.friend-status { color: #5d8c72; background: #edf7ef; border-radius: 20px; padding: 6px 10px; font-size: 11px; white-space: nowrap; }
+.compact-empty { padding: 22px 16px; font-size: 12px; }
+.outgoing-section { margin-top: 24px; }
+@media (max-width: 760px) { .friend-columns { grid-template-columns: 1fr; } .friend-search { grid-template-columns: 1fr; } .person-card { align-items: flex-start; } .person-actions { justify-content: flex-end; } }
