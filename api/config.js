@@ -1,4 +1,4 @@
-export default function handler(_request, response) {
+module.exports = function handler(_request, response) {
   const url = process.env.SUPABASE_URL;
   const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY;
 
@@ -16,4 +16,4 @@ export default function handler(_request, response) {
     url,
     publishableKey
   });
-}
+};
