@@ -10,6 +10,8 @@ let xpEvents = [];
 let editingEntry = null;
 let selectedChallengeId = null;
 let profile = null;
+let friendRequests = [];
+let friendProfiles = [];
 
 const escapeHtml = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -101,17 +103,26 @@ async function ensureProfile(displayName = "") {
 
 async function loadWorkspace() {
   app.innerHTML = '<div class="boot-screen"><span class="brand-mark">P</span><p>Opening your writing space…</p></div>';
-  const [entryResult, challengeResult, xpResult] = await Promise.all([
+  const [entryResult, challengeResult, xpResult, friendResult] = await Promise.all([
     supabase.from("entries").select("*").order("updated_at", { ascending: false }),
     supabase.from("challenges").select("*").eq("is_active", true).order("created_at", { ascending: false }),
-    supabase.from("xp_events").select("points, reason, created_at").eq("user_id", currentUser.id).order("created_at", { ascending: false })
+    supabase.from("xp_events").select("points, reason, created_at").eq("user_id", currentUser.id).order("created_at", { ascending: false }),
+    supabase.from("friend_requests").select("*").order("created_at", { ascending: false })
   ]);
   if (entryResult.error) throw entryResult.error;
   if (challengeResult.error) throw challengeResult.error;
   if (xpResult.error) throw xpResult.error;
+  if (friendResult.error) throw friendResult.error;
   entries = entryResult.data || [];
   challenges = challengeResult.data || [];
   xpEvents = xpResult.data || [];
+  friendRequests = friendResult.data || [];
+  const relatedIds = [...new Set(friendRequests.flatMap((item) => [item.requester_id, item.recipient_id]).filter((id) => id !== currentUser.id))];
+  if (relatedIds.length) {
+    const { data: people, error: peopleError } = await supabase.from("profiles").select("id, username, display_name, bio").in("id", relatedIds);
+    if (peopleError) throw peopleError;
+    friendProfiles = people || [];
+  } else friendProfiles = [];
   renderWorkspace();
 }
 
@@ -131,6 +142,7 @@ function renderWorkspace() {
             <button class="nav-item ${activeView === "community" ? "active" : ""}" data-view="community">◌ &nbsp; Community</button>
             <button class="nav-item ${activeView === "challenges" ? "active" : ""}" data-view="challenges">✧ &nbsp; Challenges</button>
             <button class="nav-item ${activeView === "profile" ? "active" : ""}" data-view="profile">○ &nbsp; Creator profile</button>
+            <button class="nav-item ${activeView === "friends" ? "active" : ""}" data-view="friends">♡ &nbsp; Find friends</button>
           </nav>
           <div class="sidebar-note">Your private writing is private by default. Nothing moves into the community unless you choose to publish it.</div>
         </aside>
@@ -161,6 +173,7 @@ function renderActiveView() {
   if (activeView === "community") renderCommunity(target);
   if (activeView === "challenges") renderChallenges(target);
   if (activeView === "profile") renderProfile(target);
+  if (activeView === "friends") renderFriends(target);
 }
 
 function entryCard(entry, own = false) {
@@ -294,6 +307,112 @@ function renderChallenges(target) {
     renderWorkspace();
   }));
   target.querySelectorAll("[data-delete]").forEach((button) => button.addEventListener("click", () => deleteEntry(button.dataset.delete)));
+}
+
+
+function personName(person) {
+  return person?.display_name || (person?.username ? "@" + person.username : "Palora writer");
+}
+
+function renderFriends(target) {
+  const incoming = friendRequests.filter((request) => request.recipient_id === currentUser.id && request.status === "pending");
+  const outgoing = friendRequests.filter((request) => request.requester_id === currentUser.id && request.status === "pending");
+  const accepted = friendRequests.filter((request) => request.status === "accepted");
+  const friendIds = [...new Set(accepted.map((request) => request.requester_id === currentUser.id ? request.recipient_id : request.requester_id))];
+  const profileById = new Map(friendProfiles.map((person) => [person.id, person]));
+  target.innerHTML = pageHeader("Your circle", "Find your people.", "Search for writers by username or display name. Your private writing stays private.") + `
+    <section class="panel friend-search-panel">
+      <form id="friend-search-form" class="friend-search">
+        <input id="friend-search-input" maxlength="40" placeholder="Search usernames or names…" aria-label="Search writers" />
+        <button class="btn btn-primary" type="submit">Search</button>
+      </form>
+      <div id="friend-search-results" class="friend-results"><div class="empty compact-empty">Search for a writer to find them on Palora.</div></div>
+    </section>
+    <div class="friend-columns">
+      <section class="friend-section"><div class="section-heading"><h2>Friend requests</h2><span class="count-pill">${incoming.length}</span></div>
+        ${incoming.length ? incoming.map((request) => {
+          const person = profileById.get(request.requester_id);
+          return `<article class="person-card"><div class="person-info"><strong>${escapeHtml(personName(person))}</strong><span>${person?.username ? "@" + escapeHtml(person.username) : "Palora writer"}</span></div><div class="person-actions"><button class="btn btn-primary" data-accept="${request.id}">Accept</button><button class="btn btn-quiet" data-decline="${request.id}">Decline</button></div></article>`;
+        }).join("") : '<div class="empty compact-empty">No new requests.</div>'}
+      </section>
+      <section class="friend-section"><div class="section-heading"><h2>Your friends</h2><span class="count-pill">${friendIds.length}</span></div>
+        ${friendIds.length ? friendIds.map((id) => {
+          const person = profileById.get(id);
+          return `<article class="person-card"><div class="person-info"><strong>${escapeHtml(personName(person))}</strong><span>${person?.username ? "@" + escapeHtml(person.username) : "Palora writer"}</span></div><span class="friend-status">Friends</span></article>`;
+        }).join("") : '<div class="empty compact-empty">Your circle starts here. Search for writers above.</div>'}
+      </section>
+    </div>
+    ${outgoing.length ? `<section class="friend-section outgoing-section"><div class="section-heading"><h2>Sent requests</h2><span class="count-pill">${outgoing.length}</span></div>${outgoing.map((request) => {
+      const person = profileById.get(request.recipient_id);
+      return `<article class="person-card"><div class="person-info"><strong>${escapeHtml(personName(person))}</strong><span>Request sent</span></div><button class="btn btn-quiet" data-cancel="${request.id}">Cancel</button></article>`;
+    }).join("")}</section>` : ""}`;
+  target.querySelector("#friend-search-form").addEventListener("submit", searchWriters);
+  target.querySelectorAll("[data-accept]").forEach((button) => button.addEventListener("click", () => respondToFriendRequest(button.dataset.accept, "accepted")));
+  target.querySelectorAll("[data-decline]").forEach((button) => button.addEventListener("click", () => respondToFriendRequest(button.dataset.decline, "declined")));
+  target.querySelectorAll("[data-cancel]").forEach((button) => button.addEventListener("click", () => cancelFriendRequest(button.dataset.cancel)));
+}
+
+async function searchWriters(event) {
+  event.preventDefault();
+  const target = app.querySelector("#friend-search-results");
+  const term = app.querySelector("#friend-search-input").value.trim().replace(/[%,()]/g, "").slice(0, 40);
+  if (term.length < 2) {
+    target.innerHTML = '<div class="notice">Enter at least two characters to search.</div>';
+    return;
+  }
+  target.innerHTML = '<div class="loading-line">Searching writers…</div>';
+  const { data, error } = await supabase.from("profiles")
+    .select("id, username, display_name, bio")
+    .neq("id", currentUser.id)
+    .or(`username.ilike.%${term}%,display_name.ilike.%${term}%`)
+    .limit(12);
+  if (error) {
+    target.innerHTML = `<div class="notice error">${escapeHtml(error.message)}</div>`;
+    return;
+  }
+  const people = data || [];
+  if (!people.length) {
+    target.innerHTML = '<div class="empty compact-empty">No writers found. Check the spelling and try again.</div>';
+    return;
+  }
+  target.innerHTML = people.map((person) => {
+    const relation = friendRequests.find((request) =>
+      (request.requester_id === currentUser.id && request.recipient_id === person.id) ||
+      (request.requester_id === person.id && request.recipient_id === currentUser.id)
+    );
+    let action = "";
+    if (relation?.status === "accepted") action = '<span class="friend-status">Friends</span>';
+    else if (relation?.status === "pending" && relation.requester_id === currentUser.id) action = '<span class="friend-status">Request sent</span>';
+    else if (relation?.status === "pending") action = '<span class="friend-status">They requested you</span>';
+    else action = `<button class="btn btn-secondary" data-add-friend="${person.id}">Add friend</button>`;
+    return `<article class="person-card"><div class="person-info"><strong>${escapeHtml(personName(person))}</strong><span>${person.username ? "@" + escapeHtml(person.username) : "Palora writer"}</span><p>${escapeHtml(person.bio || "A member of the Palora writing community.")}</p></div>${action}</article>`;
+  }).join("");
+  target.querySelectorAll("[data-add-friend]").forEach((button) => button.addEventListener("click", () => sendFriendRequest(button.dataset.addFriend, button)));
+}
+
+async function sendFriendRequest(personId, button) {
+  button.disabled = true;
+  button.textContent = "Sending…";
+  const { error } = await supabase.from("friend_requests").insert({ requester_id: currentUser.id, recipient_id: personId });
+  if (error) {
+    button.disabled = false;
+    button.textContent = "Add friend";
+    alert(error.message);
+    return;
+  }
+  await loadWorkspace();
+}
+
+async function respondToFriendRequest(requestId, status) {
+  const { error } = await supabase.from("friend_requests").update({ status, updated_at: new Date().toISOString() }).eq("id", requestId);
+  if (error) { alert(error.message); return; }
+  await loadWorkspace();
+}
+
+async function cancelFriendRequest(requestId) {
+  const { error } = await supabase.from("friend_requests").delete().eq("id", requestId);
+  if (error) { alert(error.message); return; }
+  await loadWorkspace();
 }
 
 function renderProfile(target) {
