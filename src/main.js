@@ -656,7 +656,8 @@ async function searchDiscover(event) {
 }
 function renderMessages(target) {
   const accepted = friendRequests.filter(request => request.status === "accepted");
-  const friendIds = [...new Set(accepted.map(request => request.requester_id === currentUser.id ? request.recipient_id : request.requester_id))];
+  const blockedIds = new Set(userBlocks.map(item=>item.blocked_id));
+  const friendIds = [...new Set(accepted.map(request => request.requester_id === currentUser.id ? request.recipient_id : request.requester_id))].filter(id=>!blockedIds.has(id));
   if (!selectedMessageUserId || !friendIds.includes(selectedMessageUserId)) selectedMessageUserId = friendIds[0] || null;
   const options = friendIds.map(id => '<option value="' + id + '" ' + (id === selectedMessageUserId ? "selected" : "") + '>' + escapeHtml(publicPersonName(id)) + '</option>').join("");
   const conversation = selectedMessageUserId ? directMessages.filter(message =>
