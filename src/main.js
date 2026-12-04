@@ -128,7 +128,7 @@ async function loadWorkspace() {
   challenges = challengeResult.data || [];
   xpEvents = xpResult.data || [];
   friendRequests = friendResult.data || [];
-  const relatedIds = [...new Set(friendRequests.flatMap((item) => [item.requester_id, item.recipient_id]).filter((id) => id !== currentUser.id))];
+  const relatedIds = [...new Set([...friendRequests.flatMap((item) => [item.requester_id, item.recipient_id]), ...entries.filter((item) => item.space === "community" && item.published_at).map((item) => item.author_id), ...postComments.map((item) => item.author_id), ...notifications.map((item) => item.actor_id).filter(Boolean)].filter((id) => id && id !== currentUser.id))];
   if (relatedIds.length) {
     const { data: people, error: peopleError } = await supabase.from("profiles").select("id, username, display_name, bio").in("id", relatedIds);
     if (peopleError) throw peopleError;
